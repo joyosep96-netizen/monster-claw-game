@@ -1,11 +1,13 @@
 "use strict";
 // ================= 몬스터 인형뽑기 (오리지널 캐릭터 6종) =================
 const cv = document.getElementById("c");
-const g = cv.getContext("2d");
+let g = cv.getContext("2d");   // 도감 카드를 그릴 때 잠시 다른 컨텍스트로 바꿔 끼움
 const W = cv.width, H = cv.height;
 
 const GL = 30, GR = 450, GT = 96, FLOOR = 470, GB = 500;   // 유리 영역
-const CHUTE_R = 118, CHUTE_X = 74, RAIL_Y = 104, START_X = 270;
+const CHUTE_R = 150, CHUTE_X = 85, RAIL_Y = 104, START_X = 290;
+const BAR_Y = 340, BAR_HALF = 21;                       // 출구 위를 좌우로 훑는 장애물 바
+const barX = () => CHUTE_X + Math.sin(frame / 42) * 52;
 const MAX_TRIES = 8;
 
 const KINDS = [
@@ -58,18 +60,20 @@ const sfx = {
 function newToy(x, y) {
   const r = Math.random();
   const kind = r < .14 ? 4 : r < .26 ? 5 : Math.floor(Math.random() * 4);   // 달빛냥(레어) 14%
-  return { x, y, vy: 0, r: 30 + Math.random() * 7, kind, rot: (Math.random() - .5) * .5, sq: 0, in: false, id: Math.random() * 100 | 0 };
+  return { x, y, vy: 0, vx: 0, r: 29 + Math.random() * 6, kind, rot: (Math.random() - .5) * .5, sq: 0, in: false, prize: false, id: Math.random() * 100 | 0 };
 }
-function spawnToys(n, fromTop) {
-  const slots = [];
-  const w = (GR - CHUTE_R - 50) / Math.max(n, 1);
-  for (let i = 0; i < n; i++) slots.push(CHUTE_R + 40 + w * i + w / 2);
-  slots.sort(() => Math.random() - .5);
-  slots.forEach(x => toys.push(newToy(x + (Math.random() - .5) * 14, fromTop ? RAIL_Y + 20 : FLOOR - 40)));
+// n개를 위쪽에서 떨어뜨려 자연스럽게 쌓이게 함 (층마다 높이를 다르게)
+function spawnToys(n) {
+  for (let i = 0; i < n; i++) {
+    const x = CHUTE_R + 30 + Math.random() * (GR - CHUTE_R - 60);
+    toys.push(newToy(x, 130 + i * 22 + Math.random() * 20));
+  }
 }
+function settle(frames) { const keep = state; for (let i = 0; i < frames; i++) physics(); }
 function resetGame() {
   toys = []; parts = []; dex = [0, 0, 0, 0, 0, 0];
-  spawnToys(8, false);
+  state = "idle"; grabbed = null; frame = 0;
+  spawnToys(15); settle(260);
   state = "idle"; clawX = START_X; clawY = RAIL_Y; grip = 1; grabbed = null; slipAt = null;
   tries = MAX_TRIES; score = 0; caught = 0; combo = 0; msg = ""; msgT = 0; shake = 0;
   document.getElementById("overlay").classList.remove("show");
@@ -93,6 +97,7 @@ addEventListener("keyup", e => {
 });
 function pressAction() {
   if (mode === "title") return startGame();
+  if (mode === "play" && state === "hold") return doRelease();
   if (mode === "play" && state === "idle" && tries > 0) { state = "down"; tries--; grip = 1; sfx.drop(); btnDown = 8; }
 }
 let btnDown = 0, joyPtr = null, joyHeld = 0;
@@ -119,6 +124,84 @@ function burst(x, y, n, colors, spd = 5) {
 }
 function toast(t) { msg = t; msgT = 100; }
 
+// ---------- 물리 (쌓기·밀기·출구 장애물) ----------
+function physics() {
+  for (const t of toys) {
+    if (t === grabbed || t.in) continue;
+    const inChute = t.x < CHUTE_R - 10;
+    let floor = inChute ? 700 : FLOOR - t.r + 6;
+    if (!inChute) {  // 다른 인형 위에 쌓이기
+      for (const o of toys) {
+        if (o === t || o === grabbed || o.in || o.x < CHUTE_R - 10) continue;
+        if (o.y > t.y + 8 && Math.abs(o.x - t.x) < (t.r + o.r) * .5) {
+          floor = Math.min(floor, o.y - (t.r + o.r) * .52);
+          if (t.vy === 0 && Math.abs(t.y - floor) < 2) t.x += Math.sign(t.x - o.x || 1) * .35;   // 삐뚤게 얹히면 굴러 내림
+        }
+      }
+    }
+    // 출구 장애물 바 충돌
+    if (inChute && t.vy > 0) {
+      const bx = barX();
+      if (t.y + t.r * .5 >= BAR_Y && t.y - t.r * .5 <= BAR_Y + 14 && Math.abs(t.x - bx) < BAR_HALF + t.r * .45) {
+        t.y = BAR_Y - t.r * .5 - 1; t.vy = -3.2; t.vx = (t.x >= bx ? 1 : -1) * (3 + Math.random() * 1.5); t.sq = .2; if (t.prize) beep(160, .15, "square", .06);
+      }
+    }
+    if (t.vx) { t.x += t.vx; t.vx *= .985; if (Math.abs(t.vx) < .1) t.vx = 0; if (t.x < GL + t.r * .6) { t.x = GL + t.r * .6; t.vx = Math.abs(t.vx) * .5; } }
+    if (t.y < floor || t.vy) {
+      t.vy += .5; t.y += t.vy;
+      if (t.y >= floor) {
+        if (t.vy > 3 && !inChute) t.sq = .28;
+        t.y = floor; t.vy = Math.abs(t.vy) > 5 ? -t.vy * .25 : 0;
+        if (t.prize && !inChute) { t.prize = false; combo = 0; toast("아깝다! 출구를 놓쳤어요"); sfx.slip(); }   // 장애물에 튕겨 나감
+      }
+    }
+    t.sq *= .88;
+    if (inChute && t.y > 560) t.in = true;
+  }
+  // 겹침 밀어내기 (같은 층끼리)
+  for (let i = 0; i < toys.length; i++) for (let j = i + 1; j < toys.length; j++) {
+    const a = toys[i], b = toys[j]; if (a === grabbed || b === grabbed) continue;
+    const dx = b.x - a.x, d = Math.abs(dx), m = (a.r + b.r) * .62;
+    if (d < m && Math.abs(a.y - b.y) < 24) { const p = (m - d) / 2 * Math.sign(dx || 1) * .35; a.x -= p; b.x += p; }
+  }
+  for (const t of toys) if (t !== grabbed && t.x >= CHUTE_R - 10 && t.vy === 0) t.x = Math.max(CHUTE_R + 12, Math.min(GR - t.r * .6, t.x));
+}
+// ---------- 몬스터 도감 (획득하면 등록, 브라우저에 저장) ----------
+const DESC = [
+  "번개 모양 꼬리를 가진 노란 토끼. 기분이 좋으면 꼬리 끝이 반짝인다.",
+  "머리 위 작은 불꽃이 꺼지지 않는 여우. 추운 날 안아주면 따뜻하다.",
+  "맑은 물방울로 이루어진 몬스터. 비 오는 날 가장 활발하다.",
+  "머리에 새싹이 자라는 순둥이. 햇볕을 쬐면 잎이 쑥쑥 큰다.",
+  "초승달 무늬를 가진 희귀 고양이. 밤마다 보랏빛으로 은은히 빛난다.",
+  "단단한 바위 몸의 몬스터. 느리지만 잘 굴러다닌다.",
+];
+let life = JSON.parse(localStorage.getItem("clawDex") || "[0,0,0,0,0,0]");
+if (!Array.isArray(life) || life.length !== 6) life = [0, 0, 0, 0, 0, 0];
+function renderDex(freshKind) {
+  const grid = document.getElementById("dexGrid"); grid.textContent = "";
+  KINDS.forEach((k, i) => {
+    const got = life[i] > 0, card = document.createElement("div");
+    card.className = "card" + (got ? "" : " locked") + (i === freshKind ? " fresh" : "");
+    const c = document.createElement("canvas"); c.width = c.height = 160;
+    const main = g; g = c.getContext("2d"); g.translate(80, 86); blinkNow = false; k.draw(46); g = main;
+    const mk = (cls, txt) => { const d = document.createElement("div"); d.className = cls; d.textContent = txt; return d; };
+    card.append(c, mk("no", "No." + String(i + 1).padStart(2, "0")), mk("nm", got ? k.name : "???"),
+      mk("ds", got ? DESC[i] : "아직 만나지 못했어요"), mk("ct", got ? `획득 ${life[i]}마리 · ${k.pts}점` : "미발견"));
+    grid.append(card);
+  });
+  document.getElementById("dexCount").textContent = `${life.filter(n => n > 0).length} / ${KINDS.length} 발견`;
+  if (freshKind !== undefined) setTimeout(() => renderDex(), 2500);
+}
+function awardToy(t) {
+  const k = KINDS[t.kind]; combo++; const m = Math.min(combo, 3), gain = k.pts * m;
+  const isNew = life[t.kind] === 0; life[t.kind]++; localStorage.setItem("clawDex", JSON.stringify(life));
+  renderDex(isNew ? t.kind : undefined);
+  score += gain; caught++; dex[t.kind]++; t.prize = false;
+  if (isNew) setTimeout(() => toast("NEW! 도감 등록: " + k.name), 900);
+  burst(CHUTE_X, FLOOR, 36, ["#ffd166", "#ff6b9d", "#4dabf7", "#8ce99a", "#fff"], 7);
+  toast(k.name + " 획득! +" + gain + (m > 1 ? "  콤보 x" + m : "")); sfx.win(); shake = 5;
+}
+
 // ---------- 업데이트 ----------
 function update() {
   frame++;
@@ -130,26 +213,9 @@ function update() {
   parts = parts.filter(p => p.life > 0);
   if (shake > 0) shake *= .85;
 
-  // 인형 물리
-  for (const t of toys) {
-    if (t === grabbed) continue;
-    const inChute = t.x < CHUTE_R - 10;
-    const floor = inChute ? 700 : FLOOR - t.r + 6;
-    if (t.y < floor || t.vy) {
-      t.vy += .5; t.y += t.vy;
-      if (t.y >= floor) { if (t.vy > 3 && !inChute) t.sq = .28; t.y = floor; t.vy = Math.abs(t.vy) > 5 ? -t.vy * .25 : 0; }
-    }
-    t.sq *= .88;
-    if (inChute && t.y > 560) t.in = true;
-  }
-  // 겹침 밀어내기
-  for (let i = 0; i < toys.length; i++) for (let j = i + 1; j < toys.length; j++) {
-    const a = toys[i], b = toys[j]; if (a === grabbed || b === grabbed) continue;
-    const dx = b.x - a.x, d = Math.abs(dx), m = (a.r + b.r) * .62;
-    if (d < m && Math.abs(a.y - b.y) < 30) { const p = (m - d) / 2 * Math.sign(dx || 1) * .3; a.x -= p; b.x += p; }
-    if (a.x < CHUTE_R + a.r * .5 && a.y > FLOOR - 60 && a.vy === 0) a.x = Math.max(a.x, CHUTE_R + a.r * .5);
-  }
-  for (const t of toys) if (t !== grabbed && t.y > FLOOR - 60 && t.vy === 0 && t.x >= CHUTE_R - 10) t.x = Math.max(CHUTE_R + 12, Math.min(GR - t.r, t.x));
+  physics();
+  // 출구로 들어간 인형 → 점수 처리
+  for (const t of toys) if (t.in && t.prize) awardToy(t);
   toys = toys.filter(t => !t.in);
 
   if (mode !== "play") return;
@@ -165,7 +231,11 @@ function update() {
     const hit = toys.filter(t => Math.abs(t.x - clawX) < t.r * .85 + 6 && tip >= t.y - t.r * .6).sort((a, b) => a.y - b.y)[0];
     if (hit) {
       grabbed = hit; hit.vy = 0; sfx.grab();
-      slipAt = Math.random() < .35 ? RAIL_Y + (clawY - RAIL_Y) * (.2 + Math.random() * .6) : null;
+      // 확률: 인형 중앙에서 벗어날수록, 레어(달빛냥)일수록 올라가다 놓칠 확률이 커짐. 항상 성공하지 않음
+      const off = Math.min(1, Math.abs(hit.x - clawX) / hit.r);
+      const pSlip = .2 + .4 * off + (hit.kind === 4 ? .15 : 0) + (hit.kind === 5 ? -.05 : 0);
+      slipAt = Math.random() < pSlip ? RAIL_Y + (clawY - RAIL_Y) * (.15 + Math.random() * .7) : null;
+      dropX = Math.random() < .15 ? CHUTE_X + (clawX - CHUTE_X) * (.2 + Math.random() * .6) : null;   // 이동 중 떨어뜨릴 확률 15%
       state = "grab"; grabT = 18;
     } else if (tip >= FLOOR + 6) { state = "grab"; grabT = 14; }
   } else if (state === "grab") {
@@ -178,25 +248,30 @@ function update() {
   } else if (state === "carry") {
     clawX += Math.sign(CHUTE_X - clawX) * 3.6;
     if (grabbed) grabbed.x = clawX;
-    if (Math.abs(clawX - CHUTE_X) < 4) { clawX = CHUTE_X; state = "release"; relT = 16; }
+    if (grabbed && dropX !== null && Math.abs(clawX - dropX) < 4) { grabbed.vy = 0; grabbed = null; dropX = null; combo = 0; sfx.slip(); toast("이런, 이동 중에 떨어졌다!"); grip = 1; state = "back"; }
+    else if (Math.abs(clawX - CHUTE_X) < 4) { clawX = CHUTE_X; state = "hold"; holdT = 240; }
+  } else if (state === "hold") {      // 장애물 바가 비켜난 타이밍에 버튼으로 놓기 (4초 뒤 자동)
+    if (msgT < 20) toast("바가 비켜나면 버튼을 눌러 놓기!");
+    if (--holdT <= 0) doRelease();
   } else if (state === "release") {
     grip += (1 - grip) * .25;
-    if (grabbed && relT === 16) { grabbed.vy = 0; const k = KINDS[grabbed.kind]; combo++; const m = Math.min(combo, 3); const gain = k.pts * m;
-      score += gain; caught++; dex[grabbed.kind]++; burst(CHUTE_X, FLOOR, 36, ["#ffd166", "#ff6b9d", "#4dabf7", "#8ce99a", "#fff"], 7);
-      toast(k.name + " 획득! +" + gain + (m > 1 ? "  콤보 x" + m : "")); sfx.win(); shake = 5; grabbed = null; }
     if (--relT <= 0) state = "back";
   } else if (state === "back") {
     const d = START_X - clawX; clawX += Math.sign(d) * Math.min(4.5, Math.abs(d));
     grip += (1 - grip) * .2;
     if (Math.abs(d) < 1) {
-      if (toys.length < 5) spawnToys(4, true);
+      if (toys.filter(t => !t.in).length < 9) spawnToys(7);   // 인형이 줄면 위에서 다시 쏟아짐
       state = "idle";
-      if (tries <= 0) endGame();
     }
   }
+  if (state === "idle" && tries <= 0 && mode === "play" && !toys.some(t => t.prize)) endGame();
   if (msgT > 0) msgT--;
 }
-let grabT = 0, relT = 0;
+let grabT = 0, relT = 0, holdT = 0, dropX = null;
+function doRelease() {
+  if (grabbed) { grabbed.vy = 0; grabbed.prize = true; grabbed = null; }
+  state = "release"; relT = 30; grip = 1; sfx.grab();
+}
 
 // ---------- 그리기 ----------
 function rr(x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
@@ -205,7 +280,7 @@ function lg(x0, y0, x1, y1, stops) { const l = g.createLinearGradient(x0, y0, x1
 function draw() {
   g.save(); g.clearRect(0, 0, W, H);
   if (shake > .3) g.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
-  drawCabinet(); drawInside(); drawToys(); drawClaw(); drawGlassShine(); drawHud(); drawPanel(); drawParts();
+  drawCabinet(); drawInside(); drawToys(); drawBar(); drawClaw(); drawGlassShine(); drawHud(); drawPanel(); drawParts();
   if (msgT > 0) drawToast();
   if (mode === "title") drawTitle();
   g.restore();
@@ -244,6 +319,16 @@ function drawInside() {
     g.fillStyle = "rgba(0,0,0,.22)"; g.beginPath(); g.ellipse(clawX, FLOOR + 6, 26, 6, 0, 0, 7); g.fill();
     g.strokeStyle = "rgba(255,255,255,.35)"; g.setLineDash([4, 6]); g.beginPath(); g.moveTo(clawX, clawY + 40); g.lineTo(clawX, FLOOR); g.stroke(); g.setLineDash([]);
   }
+}
+
+function drawBar() {   // 출구 위를 좌우로 오가는 장애물 (노랑/검정 경고 줄무늬)
+  const bx = barX(), x0 = bx - BAR_HALF, w = BAR_HALF * 2;
+  g.fillStyle = "rgba(0,0,0,.25)"; g.fillRect(GL, BAR_Y - 22, CHUTE_R - 10 - GL, 3);               // 레일
+  g.save(); rr(x0, BAR_Y, w, 14, 5); g.clip();
+  g.fillStyle = "#ffd43b"; g.fillRect(x0, BAR_Y, w, 14);
+  g.fillStyle = "#222"; for (let i = -2; i < 6; i++) { g.beginPath(); g.moveTo(x0 + i * 14, BAR_Y + 14); g.lineTo(x0 + i * 14 + 7, BAR_Y + 14); g.lineTo(x0 + i * 14 + 14, BAR_Y); g.lineTo(x0 + i * 14 + 7, BAR_Y); g.fill(); }
+  g.restore(); g.strokeStyle = "#555"; g.lineWidth = 2; rr(x0, BAR_Y, w, 14, 5); g.stroke();
+  g.strokeStyle = "#666"; g.lineWidth = 3; g.beginPath(); g.moveTo(bx, BAR_Y - 22); g.lineTo(bx, BAR_Y); g.stroke();
 }
 
 function drawToys() {
@@ -452,3 +537,5 @@ document.getElementById("save").addEventListener("click", async e => {
 document.getElementById("again").addEventListener("click", startGame);
 
 (function loop() { update(); draw(); requestAnimationFrame(loop); })();
+
+renderDex();
