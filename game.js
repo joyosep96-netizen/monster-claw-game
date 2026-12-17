@@ -56,6 +56,68 @@ const sfx = {
   over: () => [523, 440, 349, 262].forEach((f, i) => setTimeout(() => beep(f, .22, "triangle", .08), i * 160)),
 };
 
+// ---------- 배경음악: 오리지널 뽑기방풍 칩튠 (WebAudio로 실시간 연주) ----------
+const music = (() => {
+  const BPM = 144, STEP = 60 / BPM / 2;             // 8분음표 단위
+  const hz = m => 440 * Math.pow(2, (m - 69) / 12);
+  // 4마디 반복 (C - Am - F - G), 마디당 8스텝, 0 = 쉼표
+  const LEAD = [
+    [76,0,72,76,79,76,72,0], [76,0,69,72,76,72,69,0],
+    [77,0,72,77,81,77,72,0], [79,77,74,71,74,77,79,0],
+  ];
+  const ROOT = [36, 33, 41, 43];
+  const ARP = [[60,64,67], [57,60,64], [60,65,69], [62,67,71]];
+  let timer = null, step = 0, nextT = 0, noiseBuf = null, master = null, on = localStorage.getItem("clawMusic") !== "off";
+
+  function tone(f, t, d, type, vol) {
+    const o = ac.createOscillator(), v = ac.createGain();
+    o.type = type; o.frequency.value = f;
+    v.gain.setValueAtTime(vol, t); v.gain.exponentialRampToValueAtTime(.0001, t + d);
+    o.connect(v); v.connect(master); o.start(t); o.stop(t + d + .02);
+  }
+  function noise(t, d, vol, hp) {
+    const s = ac.createBufferSource(), v = ac.createGain(), f = ac.createBiquadFilter();
+    s.buffer = noiseBuf; f.type = "highpass"; f.frequency.value = hp;
+    v.gain.setValueAtTime(vol, t); v.gain.exponentialRampToValueAtTime(.0001, t + d);
+    s.connect(f); f.connect(v); v.connect(master); s.start(t); s.stop(t + d + .02);
+  }
+  function kick(t) {
+    const o = ac.createOscillator(), v = ac.createGain();
+    o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(40, t + .12);
+    v.gain.setValueAtTime(.35, t); v.gain.exponentialRampToValueAtTime(.0001, t + .16);
+    o.connect(v); v.connect(master); o.start(t); o.stop(t + .18);
+  }
+  function play(i, t) {
+    const bar = (i >> 3) % 4, s = i & 7, loop = (i >> 5) & 1;
+    const n = LEAD[bar][s];
+    if (n) tone(hz(n + (loop && s === 4 ? 12 : 0)), t, STEP * 1.6, loop ? "triangle" : "square", loop ? .13 : .07);
+    const b = ROOT[bar] + (s & 2 ? 12 : 0);
+    if (s % 2 === 0) tone(hz(b), t, STEP * 1.7, "triangle", .2);
+    tone(hz(ARP[bar][s % 3]), t, STEP * .8, "square", .03);                 // 뒤에서 깔리는 아르페지오
+    if (s === 0 || s === 4) kick(t);
+    if (s === 2 || s === 6) noise(t, .1, .12, 1800);                          // 스네어
+    if (s & 1) noise(t, .03, .06, 7000);                                      // 하이햇
+  }
+  function tick() {
+    while (nextT < ac.currentTime + .2) { play(step++, nextT); nextT += STEP; }
+  }
+  return {
+    get on() { return on; },
+    start() {
+      if (!on || timer) return;
+      try {
+        ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+        if (ac.state === "suspended") ac.resume();
+        if (!noiseBuf) { noiseBuf = ac.createBuffer(1, ac.sampleRate * .3, ac.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+        master = ac.createGain(); master.gain.value = .55; master.connect(ac.destination);
+        step = 0; nextT = ac.currentTime + .05; timer = setInterval(tick, 50);
+      } catch (e) {}
+    },
+    stop() { if (timer) { clearInterval(timer); timer = null; try { master.gain.setTargetAtTime(0, ac.currentTime, .15); } catch (e) {} } },
+    toggle(playing) { on = !on; localStorage.setItem("clawMusic", on ? "on" : "off"); if (on) { if (playing) this.start(); } else this.stop(); },
+  };
+})();
+
 // ---------- 초기화 ----------
 function newToy(x, y) {
   const r = Math.random();
@@ -78,11 +140,12 @@ function resetGame() {
   tries = MAX_TRIES; score = 0; caught = 0; combo = 0; msg = ""; msgT = 0; shake = 0;
   document.getElementById("overlay").classList.remove("show");
 }
-function startGame() { resetGame(); mode = "play"; sfx.start(); }
+function startGame() { resetGame(); mode = "play"; sfx.start(); music.stop(); setTimeout(() => music.start(), 450); }
 resetGame();
 
 // ---------- 입력 ----------
 addEventListener("keydown", e => {
+  if (e.code === "KeyM" && !(document.activeElement && document.activeElement.tagName === "INPUT")) return music.toggle(mode === "play");
   if (["ArrowLeft", "ArrowRight", "Space", "Enter"].includes(e.code)) {
     if (document.activeElement && document.activeElement.tagName === "INPUT") return;
     e.preventDefault();
@@ -106,8 +169,9 @@ const JOY = { x: 120, y: 622, r: 46 }, BTN = { x: 360, y: 622, r: 48 };
 function pt(e) { const b = cv.getBoundingClientRect(); return { x: (e.clientX - b.left) * W / b.width, y: (e.clientY - b.top) * H / b.height }; }
 cv.addEventListener("pointerdown", e => {
   e.preventDefault(); cv.setPointerCapture(e.pointerId);
-  if (mode === "title") return startGame();
   const p = pt(e);
+  if (Math.hypot(p.x - 44, p.y - 684) < 18) return music.toggle(mode === "play");   // 음악 on/off 아이콘
+  if (mode === "title") return startGame();
   if (Math.hypot(p.x - BTN.x, p.y - BTN.y) < BTN.r + 14) return pressAction();
   if (Math.hypot(p.x - JOY.x, p.y - JOY.y) < JOY.r + 60) { joyPtr = e.pointerId; joyUpdate(p); }
 });
@@ -415,7 +479,9 @@ function drawPanel() {
   g.beginPath(); g.arc(BTN.x, BTN.y + 2 + press, BTN.r - 4, 0, 7); g.fill();
   g.fillStyle = "#fff"; g.font = "900 20px system-ui,sans-serif"; g.fillText("잡기!", BTN.x, BTN.y + 9 + press);
   if (ready) { g.strokeStyle = `rgba(255,255,255,${.3 + .3 * Math.sin(frame / 8)})`; g.lineWidth = 3; g.beginPath(); g.arc(BTN.x, BTN.y + 2, BTN.r + 4, 0, 7); g.stroke(); }
-  g.fillStyle = "rgba(255,255,255,.4)"; g.font = "11px system-ui,sans-serif"; g.fillText("← → 이동 · Space 잡기", W / 2, 690);
+  g.fillStyle = "rgba(255,255,255,.4)"; g.font = "11px system-ui,sans-serif"; g.fillText("← → 이동 · Space 잡기 · M 음악", W / 2, 690);
+  g.fillStyle = music.on ? "#ffd166" : "rgba(255,255,255,.4)"; g.font = "18px system-ui,sans-serif"; g.fillText(music.on ? "♪" : "♪̸", 44, 690);
+  if (!music.on) { g.strokeStyle = "rgba(255,255,255,.5)"; g.lineWidth = 2; g.beginPath(); g.moveTo(34, 698); g.lineTo(54, 678); g.stroke(); }
 }
 
 function drawParts() {
@@ -525,7 +591,7 @@ async function renderBoard() {
   }
 }
 function endGame() {
-  mode = "over"; sfx.over();
+  mode = "over"; music.stop(); sfx.over();
   document.getElementById("ovScore").textContent = `점수 ${score} · 인형 ${caught}개`;
   document.getElementById("save").disabled = false;
   setTimeout(() => { document.getElementById("overlay").classList.add("show"); renderBoard(); }, 700);
