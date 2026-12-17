@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>몬스터 인형뽑기</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin:0; min-height:100vh; display:flex; flex-direction:column; align-items:center; justify-content:center;
+         background:#1b1630; font-family:system-ui,"Malgun Gothic",sans-serif; color:#fff; gap:10px; padding:8px; }
+  h1 { margin:0; font-size:20px; letter-spacing:1px; }
+  #wrap { position:relative; width:min(480px,100%); }
+  canvas { width:100%; height:auto; display:block; border-radius:16px; background:#2a2250; touch-action:none; }
+  .controls { display:flex; gap:10px; width:min(480px,100%); }
+  .controls button { flex:1; padding:16px 0; font-size:20px; font-weight:700; border:0; border-radius:14px;
+                     background:#6c5ce7; color:#fff; user-select:none; touch-action:none; }
+  .controls button:active { background:#4b3fc4; }
+  .controls #drop { background:#ff6b6b; flex:1.6; }
+  .controls #drop:active { background:#d94c4c; }
+  #overlay { position:absolute; inset:0; display:none; flex-direction:column; align-items:center; justify-content:center;
+             gap:10px; background:rgba(15,10,35,.9); border-radius:16px; padding:20px; text-align:center; }
+  #overlay.show { display:flex; }
+  #overlay input { padding:10px; font-size:16px; border-radius:8px; border:0; width:70%; text-align:center; }
+  #overlay button { padding:10px 22px; font-size:16px; border:0; border-radius:10px; background:#00b894; color:#fff; font-weight:700; }
+  #board { list-style:none; padding:0; margin:0; width:70%; font-size:15px; text-align:left; }
+  #board li { display:flex; justify-content:space-between; padding:2px 0; border-bottom:1px solid #ffffff22; }
+  small { opacity:.6; }
+</style>
+</head>
+<body>
+<h1>🎪 몬스터 인형뽑기</h1>
+<div id="wrap">
+  <canvas id="c" width="480" height="640"></canvas>
+  <div id="overlay">
+    <h2 id="ovTitle">게임 종료!</h2>
+    <div id="ovScore"></div>
+    <input id="nick" maxlength="12" placeholder="닉네임 입력">
+    <button id="save">점수 등록</button>
+    <ol id="board"></ol>
+    <button id="again">다시 하기</button>
+  </div>
+</div>
+<div class="controls">
+  <button id="left">◀</button>
+  <button id="drop">잡기!</button>
+  <button id="right">▶</button>
+</div>
+<small>← → 이동 · 스페이스 = 잡기</small>
+<script src="config.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
